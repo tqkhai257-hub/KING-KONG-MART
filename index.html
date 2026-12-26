@@ -12,6 +12,7 @@
     
     <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
 
     <style>
         body { font-family: 'Segoe UI', sans-serif; margin: 0; padding: 10px; padding-bottom: 90px; background-color: #f0f2f5; }
@@ -58,8 +59,14 @@
         .folder-body { padding: 10px; background: #fafafa; }
         /* Chỉnh lại CSS cho khung File - Bỏ padding dư thừa để dùng Flexbox */
         .file-item-cloud { background: white; border: 1px solid #eee; border-radius: 6px; margin-bottom: 10px; overflow: hidden; }
+    #kk-panel .kk-stt{width:1%;min-width:42px;padding:6px 4px;text-align:center;font-weight:600;white-space:nowrap} #kk-panel tr.ok{color:#238636} #kk-panel tr.bad{color:#c62828;background:#fff4f4} #kk-panel td small{display:block;color:#555} #kk-panel td button{padding:5px} #kk-panel .grid-2{align-items:center}
     </style>
-</head>
+<style>
+#kk-panel #current-scan-info{margin:0 0 12px; padding:12px;}
+#kk-panel #cur-name{display:block;font-size:18px;line-height:1.3;overflow-wrap:anywhere;}
+#kk-panel #cur-code{overflow-wrap:anywhere;}
+#kk-panel #current-scan-info>div:nth-child(2){gap:8px;}
+</style></head>
 <body>
 
     <nav class="bottom-nav">
@@ -119,7 +126,7 @@
     </div>
 
     <div id="scan-section" style="display:none; padding-bottom: 40px;">
-        <div id="current-scan-info">
+<div id="kk-panel" style="display:none" class="card"><h2>Nhận hàng – PO check</h2><div id="current-scan-info">
             <div id="ticket-info-bar" style="font-size: 12px; margin-bottom: 5px; border-bottom: 1px dashed rgba(255,255,255,0.5); padding-bottom: 5px;">ĐANG QUÉT: <span id="cur-ticket">---</span></div>
             <div style="display: flex; justify-content: space-around; margin: 8px 0;">
                 <div>MÃ: <br><span id="cur-code">---</span> <span id="cur-unit" style="font-size:12px; color:#ffeb3b;"></span></div>
@@ -127,9 +134,8 @@
                 <div id="received-box">NHẬN: <br><span id="cur-received">0</span></div>
             </div>
             <div style="font-size: 14px; margin-top: 5px; border-top: 1px dashed rgba(255,255,255,0.5); padding-top: 5px; color: #ffeb3b;"><span id="cur-name">Tên sản phẩm</span></div>
-        </div>
-        
-        <div id="camera-wrapper">
+        </div><label>Mã hàng (scan máy quét hoặc nhập Enter)</label><input id="kk-code" autocomplete="off" placeholder="Quét mã hàng"><button onclick="cameraToggle()">📷 Mở / tắt camera</button><h2>Danh sách sản phẩm</h2><div class="grid-2"><label>Thực nhận<input id="kk-qty" type="number" min="0" value="0"></label><div><button onclick="setQuantity(-1)">− 1</button><button onclick="setQuantity(1)">+ 1</button></div></div><button onclick="setQuantity(null)">Áp dụng số lượng nhập</button><p id="kk-feedback" role="status"></p><p id="kk-summary"></p><select id="kk-filter"><option value="all">Tất cả hàng</option><option value="diff">Chỉ chênh lệch</option></select><div style="overflow:auto"><table><thead><tr><th scope="col" class="kk-stt">STT</th><th scope="col">Tên hàng</th><th scope="col">Chuyển</th><th scope="col">Nhận</th><th scope="col">Chênh lệch</th><th></th></tr></thead><tbody id="kk-live"></tbody></table></div></div>
+                <div id="camera-wrapper">
             <div id="toast-container"></div>
             <div id="reader"></div>
         </div>
@@ -212,7 +218,7 @@
                         fbStatus.className = "sync-status ok";
                         fbStatus.innerText = "✅ Đã kết nối Đám Mây. Sẵn sàng đồng bộ trực tuyến.";
                     }
-                    initFolderSync();
+                    // Folder sync starts after authentication.
                 } catch (e) { console.error("Lỗi cấu hình Firebase: ", e); }
             }
         }
@@ -286,7 +292,7 @@
             scanMode = 'kiem_hang';
             const selected = Array.from(document.querySelectorAll('input[name="ticket-cb"]:checked')).map(cb => cb.value);
             if(selected.length === 0) { alert("Bạn phải chọn ít nhất 1 phiếu!"); return; }
-            inventory = {}; let totalItemsCount = 0;
+            inventory = {}; let totalItemsCount = 0, listOrder = 0;
             for(let i = headerIndex + 1; i < fullData.length; i++) {
                 let row = fullData[i]; if (!row || row.length === 0) continue;
                 let tId = row[idxTicket] ? row[idxTicket].toString().trim() : null;
@@ -294,7 +300,7 @@
                     let code = row[idxCode] ? row[idxCode].toString().trim() : null;
                     if(code) {
                         let expectedValue = parseFloat(row[idxQty]) || 0;
-                        if(!inventory[code]) inventory[code] = { expected:expectedValue, scanned: 0, logs: [], ticketId: tId, name: row[idxName] || "N/A", unit: row[idxUnit] || "" };
+                        if(!inventory[code]) inventory[code] = { listOrder: ++listOrder, expected:expectedValue, scanned: 0, logs: [], ticketId: tId, name: row[idxName] || "N/A", unit: row[idxUnit] || "" };
                         else inventory[code].expected += expectedValue;
                         totalItemsCount++;
                     }
@@ -898,8 +904,199 @@
         }
         function deleteSingleTicket(id, e) { e.stopPropagation(); if(confirm("Xoá?")) { let hist = JSON.parse(localStorage.getItem('scanTickets')||"[]").filter(t=>t.id!==id); localStorage.setItem('scanTickets', JSON.stringify(hist)); showHistory(); } }
         function backToHistory() { document.getElementById('detail-section').style.display = 'none'; document.getElementById('history-section').style.display = 'block'; }
+// KINGKONG receiving upgrade
+const kk = id => document.getElementById(id);
+const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const storeKey='kingkong_receiving_v2';
+let runs=[]; try{runs=JSON.parse(localStorage.getItem(storeKey)||'[]')}catch(e){}
+let activeRun=null, selectedCodes=[], lastAccepted='', lastAt=0, cameraOn=false;
+const now=()=>new Date().toISOString();
+const fmt=t=>t?new Date(t).toLocaleString('vi-VN'):'';
+const diffLabel=d=>d===0?'✓ OK':d<0?'✕ THIẾU':'✕ THỪA';
+function persist(){localStorage.setItem(storeKey,JSON.stringify(runs));}
+function snapshot(){if(activeRun){activeRun.data=JSON.parse(JSON.stringify(inventory));activeRun.updatedAt=now();persist();}}
+function logChange(code, action, qty){const t=now(),item=inventory[code]||{};activeRun.events.push({time:t,code,ticketId:item.ticketId||'',name:item.name||'',unit:item.unit||'',action,qty,total:item.scanned??0});snapshot();}
+function renderLive(){
+ const rows=Object.entries(inventory).map(([c,v],i)=>[c,v,v.listOrder??i+1]).sort((a,b)=>a[2]-b[2]); const filter=kk('kk-filter').value;
+ const visible=rows.filter(([c,v])=>(filter==='all'||(v.scanned-v.expected!==0)));
+ kk('kk-summary').textContent=`Tổng ${rows.length} | OK ${rows.filter(([,v])=>v.scanned===v.expected).length} | Lệch ${rows.filter(([,v])=>v.scanned!==v.expected).length}`;
+ kk('kk-live').innerHTML=visible.map(([c,v,n])=>{const d=v.scanned-v.expected;return `<tr class="${d===0?'ok':'bad'}"><td class="kk-stt">${n}</td><td><b>${esc(v.name)}</b><small>${esc(c)} · ${esc(v.unit)}</small></td><td>${v.expected}</td><td>${v.scanned}</td><td>${d>0?'+':''}${d} ${diffLabel(d)}</td><td><button onclick="selectItem('${esc(encodeURIComponent(c))}')">Sửa</button></td></tr>`}).join('');
+}
+function selectItem(encoded){const code=decodeURIComponent(encoded),v=inventory[code];if(!v)return;lastScannedCode=code;kk('kk-code').value=code;kk('kk-qty').value=v.scanned;kk('cur-code').textContent=code;kk('cur-name').textContent=v.name;kk('cur-unit').textContent=v.unit;kk('cur-expected').textContent=v.expected;kk('cur-received').textContent=v.scanned;kk('cur-ticket').textContent=v.ticketId;}
+function receive(code){code=String(code||'').trim().replace(/^\][A-Za-z0-9]{2}/,'');if(!inventory[code]){kk('kk-feedback').textContent='Mã không nằm trong phiếu: '+code;return false;}const t=Date.now();if(code===lastAccepted&&t-lastAt<1000)return false;lastAccepted=code;lastAt=t;inventory[code].scanned++;logChange(code,'SCAN +1',1);selectItem(encodeURIComponent(code));kk('kk-feedback').textContent='Đã nhận +1 · '+fmt(now());renderLive();return true;}
+function setQuantity(delta){const code=lastScannedCode,v=inventory[code];if(!v){kk('kk-feedback').textContent='Chọn hoặc quét mã hàng trước';return;}let val=delta===null?Number(kk('kk-qty').value):v.scanned+delta;if(!Number.isInteger(val)||val<0){kk('kk-feedback').textContent='Số lượng phải là số nguyên từ 0';return;}const old=v.scanned;v.scanned=val;logChange(code,'SỬA TỔNG',val-old);selectItem(encodeURIComponent(code));renderLive();}
+async function cameraToggle(){try{if(cameraOn){await html5QrCode.stop();cameraOn=false;kk('camera-wrapper').style.display='none';}else{kk('camera-wrapper').style.display='block';if(!html5QrCode)html5QrCode=new Html5Qrcode('reader');await html5QrCode.start({facingMode:'environment'},{fps:15,qrbox:{width:250,height:180}},c=>{receive(c);});cameraOn=true;}}catch(e){cameraOn=false;kk('camera-wrapper').style.display='none';kk('kk-feedback').textContent='Không mở được camera: '+e;}}
+const oldStart=startScanningWithTickets;
+startScanningWithTickets=function(){if(runs.some(r=>r.status==='Đang kiểm')&&!confirm('Đã có lượt đang kiểm. Tạo lượt mới?'))return;oldStart();if(kk('scan-section').style.display!=='block')return;activeRun={id:'KK_'+Date.now(),startedAt:now(),updatedAt:now(),status:'Đang kiểm',events:[],data:{}};runs.push(activeRun);snapshot();kk('camera-wrapper').style.display='none';kk('hsd-camera-tools').style.display='none';kk('fab-container').style.display='none';kk('kk-panel').style.display='block';kk('kk-qty').value=0;renderLive();};
+const oldScan=onScanSuccess;onScanSuccess=function(code){if(scanMode==='kiem_hang'){receive(code);if(cameraOn)cameraToggle();}else oldScan(code);};
+const oldScanner=startScanner;startScanner=function(){if(scanMode!=='kiem_hang')return oldScanner();};
+function exportRows(data,events,id){
+ if(typeof XLSX==='undefined'){alert('Không tải được thư viện Excel. Kiểm tra mạng.');return;}
+ const wb=XLSX.utils.book_new();
+ const summary=[['Lượt','Mã phiếu','Mã hàng','Tên hàng','ĐVT','Số lượng chuyển','Thực nhận','Chênh lệch','Trạng thái'],...data.map(([run,c,v])=>[run,v.ticketId,c,v.name,v.unit,v.expected,v.scanned,v.scanned-v.expected,diffLabel(v.scanned-v.expected)])];
+ const details=[['Lượt','Thời gian bắn / sửa','Mã phiếu','Mã hàng','Tên hàng','ĐVT','Thao tác','Số lượng thay đổi','Tổng sau thao tác','Tài khoản thực hiện'],...events.map(([r,e])=>{const v=data.find(([run,c])=>run===r&&c===e.code)?.[2]||{};const d=new Date(e.time);const stamp=Number.isNaN(d.getTime())?'':d.toLocaleString('vi-VN',{hour12:false})+'.'+String(d.getMilliseconds()).padStart(3,'0');return [r,stamp,e.ticketId||v.ticketId||'',e.code,e.name||v.name||'',e.unit||v.unit||'',e.action,e.qty,e.total,e.user||''];})];
+ const a=XLSX.utils.aoa_to_sheet(summary),b=XLSX.utils.aoa_to_sheet(details);a['!cols']=[{wch:24},{wch:18},{wch:20},{wch:48},{wch:12},{wch:18},{wch:15},{wch:15},{wch:16}];b['!cols']=[{wch:24},{wch:28},{wch:18},{wch:20},{wch:48},{wch:12},{wch:20},{wch:22},{wch:20},{wch:35}];XLSX.utils.book_append_sheet(wb,a,'Đối soát');XLSX.utils.book_append_sheet(wb,b,'Lịch sử quét');XLSX.writeFile(wb,id+'.xlsx');
+}
+function exportHistory(id){const rr=id?runs.filter(r=>r.id===id):runs;exportRows(rr.flatMap(r=>Object.entries(r.data).map(([c,v])=>[r.id,c,v])),rr.flatMap(r=>r.events.map(e=>[r.id,e])),id||'KINGKONG_TatCaLichSu');}
+function showHistoryV2(){['tab-kiemhang-container','ticket-selection-section','scan-section','result-section','detail-section'].forEach(i=>kk(i).style.display='none');kk('history-section').style.display='block';kk('history-list').innerHTML='<button onclick="exportHistory()">Xuất tất cả Excel</button>'+[...runs].reverse().map(r=>`<div class="history-item"><b>${esc(r.id)}</b><br>${fmt(r.startedAt)} · ${esc(r.status)} · ${r.events.length} thao tác<button onclick="exportHistory('${r.id}')">Xuất Excel</button></div>`).join('');}
+showHistory=showHistoryV2;
+const oldFinish=finishScan;finishScan=function(){if(scanMode==='kiem_hang'){snapshot();if(cameraOn)cameraToggle();}if(html5QrCode&&!cameraOn)html5QrCode=null;oldFinish();};
+saveTicket=function(){if(!activeRun)return;activeRun.status='Hoàn thành';activeRun.finishedAt=now();snapshot();alert('Đã lưu lịch sử trên thiết bị.');showHistoryV2();};
+const oldExport=exportToExcel;exportToExcel=function(){if(scanMode==='kiem_hang'&&activeRun){snapshot();exportHistory(activeRun.id);}else oldExport();};
+window.addEventListener('DOMContentLoaded',()=>{
+kk('kk-code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();receive(e.target.value);e.target.select();}});
+kk('kk-qty').addEventListener('change',()=>setQuantity(null));kk('kk-filter').addEventListener('change',renderLive);
+});
+
         // Khởi chạy hệ thống đám mây ngay khi mở ứng dụng
         initFirebaseSystem();
     </script>
+
+<!-- KINGKONG multi-user -->
+<style>
+#auth-gate{position:fixed;inset:0;z-index:20000;background:#f0f2f5;overflow:auto;padding:20px;box-sizing:border-box}
+#auth-gate .card{max-width:440px;margin:8vh auto}
+#auth-bar{display:none;background:white;padding:8px;border-radius:8px;margin-bottom:10px;font-size:13px}
+#auth-bar button{width:auto;padding:6px 10px;margin:0}
+#staff-panel{display:none}
+</style>
+<div id="auth-gate"><div class="card">
+<h2>🦍 KINGKONG MART</h2><p>Đăng nhập kiểm hàng</p>
+<input id="login-email" type="email" placeholder="Email" autocomplete="username">
+<input id="login-pass" type="password" placeholder="Mật khẩu" autocomplete="current-password">
+<button id="login-btn">ĐĂNG NHẬP</button><p id="auth-msg" role="status"></p>
+</div></div>
+<div id="auth-bar"><span id="auth-user"></span> · <span id="cloud-state">Đang kết nối</span> <button id="logout-btn">Đăng xuất</button>
+<div id="staff-panel"><h3>Quản lý nhân viên</h3>
+<input id="staff-email" type="email" placeholder="Email nhân viên">
+<input id="staff-pass" type="password" placeholder="Mật khẩu (ít nhất 6 ký tự)">
+<button id="staff-create">TẠO TÀI KHOẢN NHÂN VIÊN</button><p id="staff-msg"></p></div></div>
+<script>
+(()=>{
+'use strict';
+let user=null, role=null, runRef=null, itemRef=null, offset=0, connected=false;
+const $=id=>document.getElementById(id);
+const state=(t)=>{$('cloud-state').textContent=t;};
+const msg=(id,t)=>{$(id).textContent=t;};
+const keyFor=tickets=>btoa(unescape(encodeURIComponent(JSON.stringify([...tickets].sort())))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const codeKey=code=>keyFor([code]);
+const uidEvent=()=>firebase.database().ref().push().key;
+const serverISO=()=>new Date(Date.now()+offset).toISOString();
+let unsubscribe=[];
+function clearRun(){unsubscribe.forEach(f=>f());unsubscribe=[];runRef=null;itemRef=null;activeRun=null;}
+function listen(ref,event,cb,err){ref.on(event,cb,err|| (e=>state('Lỗi đồng bộ: '+e.message)));unsubscribe.push(()=>ref.off(event,cb));}
+function mapItems(items){const out={};Object.values(items||{}).forEach(v=>{if(v&&v.code)out[v.code]={...v};});return out;}
+function mapEvents(items){return Object.values(items||{}).flatMap(v=>Object.values(v.events||{})).sort((a,b)=>String(a.time).localeCompare(String(b.time)));}
+function syncRun(data){if(!data)return;inventory=mapItems(data.items);if(!activeRun)return;
+activeRun.data=inventory;activeRun.events=mapEvents(data.items);activeRun.status=data.status;activeRun.startedAt=data.startedAt;
+if($('kk-panel').style.display==='block'){renderLive();const code=lastScannedCode;if(code&&inventory[code]){const v=inventory[code];$('cur-received').textContent=v.scanned;$('cur-expected').textContent=v.expected;}}
+state(connected?'🟢 Đã đồng bộ':'🟠 Đang chờ mạng');
+}
+function bindRun(id){
+clearRun();runRef=database.ref('receiving_v1/runs/'+id);activeRun={id,events:[],data:{}};
+listen(runRef,'value',snap=>{const d=snap.val();if(d)syncRun(d);});
+}
+async function openRun(tickets, initial){
+if(!connected)throw Error('Chưa có mạng. Không mở phiếu mới được.');
+const id=keyFor(tickets), ref=database.ref('receiving_v1/runs/'+id);
+const items={};for(const [code,v] of Object.entries(initial)){items[codeKey(code)]={...v,code,scanned:0};}
+const result=await ref.transaction(old=>old||{tickets,startedAt:serverISO(),createdBy:user.uid,status:'Đang kiểm',items},undefined,false);
+if(!result.snapshot.exists())throw Error('Không tạo được phiếu');
+bindRun(id);syncRun(result.snapshot.val());return result.snapshot.val();
+}
+const previousStart=startScanningWithTickets;
+startScanningWithTickets=async function(){
+if(!user)return alert('Vui lòng đăng nhập');
+const selected=Array.from(document.querySelectorAll('input[name="ticket-cb"]:checked')).map(cb=>cb.value);
+if(!selected.length)return alert('Chọn phiếu');
+if(selected.length>1)return alert('Để đồng bộ chính xác, vui lòng chọn 1 phiếu mỗi lần.');
+$('scan-section').style.display='none';$('ticket-selection-section').style.display='block';
+const btn=$('ticket-selection-section').querySelector('button');btn.disabled=true;
+try{
+inventory={}; oldStart(); // existing parser and UI, no auto camera
+if(!Object.keys(inventory).length)throw Error('Phiếu trống');
+const initial=JSON.parse(JSON.stringify(inventory));
+$('scan-section').style.display='none';$('ticket-selection-section').style.display='block';
+const d=await openRun(selected,initial);
+if(d.status!=='Đang kiểm'){
+if(!confirm('Phiếu đã hoàn thành. Mở lại phiếu này để kiểm tiếp?')){clearRun();return;}
+await runRef.child('status').set('Đang kiểm');
+}
+$('ticket-selection-section').style.display='none';$('scan-section').style.display='block';
+$('camera-wrapper').style.display='none';$('hsd-camera-tools').style.display='none';$('fab-container').style.display='none';$('kk-panel').style.display='block';renderLive();
+}catch(e){alert('Không mở được phiếu: '+e.message);}
+finally{btn.disabled=false;}
+};
+async function change(code,delta,absolute){
+if(!user||!runRef)throw Error('Chưa mở phiếu');
+if(!connected)throw Error('Mất mạng, lần quét này chưa được ghi. Hãy quét lại khi có mạng.');
+const ref=runRef.child('items/'+codeKey(code)), eventId=uidEvent();
+const time=serverISO(), who=user.email;
+const result=await ref.transaction(v=>{
+if(!v||v.code!==code)return;
+const old=Number(v.scanned)||0;
+const next=absolute===null?old+delta:absolute;
+if(!Number.isInteger(next)||next<0)return;
+const events={...(v.events||{})};
+events[eventId]={time,uid:user.uid,user:who,code,ticketId:v.ticketId,name:v.name,unit:v.unit,action:absolute===null?'SCAN '+(delta>0?'+1':'-1'):'SỬA TỔNG',qty:next-old,total:next};
+return {...v,scanned:next,events};
+},undefined,false);
+if(!result.committed)throw Error('Không thể cập nhật số lượng hoặc phiếu chưa tồn tại');
+return result.snapshot.val();
+}
+receive=async function(raw){
+const code=String(raw||'').trim().replace(/^\][A-Za-z0-9]{2}/,'');
+if(!inventory[code]){msg('kk-feedback','Mã không nằm trong phiếu: '+code);return false;}
+const t=Date.now();if(code===lastAccepted&&t-lastAt<1000)return false;
+lastAccepted=code;lastAt=t;
+try{const v=await change(code,1,null);inventory[code]=v;selectItem(encodeURIComponent(code));msg('kk-feedback','Đã đồng bộ +1 · '+fmt(serverISO()));renderLive();return true;}
+catch(e){msg('kk-feedback','CHƯA CẬP NHẬT: '+e.message);return false;}
+};
+setQuantity=async function(delta){
+const code=lastScannedCode,v=inventory[code];if(!v)return msg('kk-feedback','Chọn hoặc quét mã trước');
+const absolute=delta===null?Number($('kk-qty').value):null;
+if(absolute!==null&&(!Number.isInteger(absolute)||absolute<0))return msg('kk-feedback','Số lượng không hợp lệ');
+try{const updated=await change(code,delta,absolute);inventory[code]=updated;selectItem(encodeURIComponent(code));renderLive();}
+catch(e){msg('kk-feedback','Không sửa được: '+e.message);}
+};
+function resume(id){
+bindRun(id);runRef.once('value').then(snap=>{if(!snap.exists())throw Error('Phiếu không tồn tại');syncRun(snap.val());scanMode='kiem_hang';['tab-kiemhang-container','history-section','result-section'].forEach(i=>$(i).style.display='none');$('scan-section').style.display='block';$('kk-panel').style.display='block';$('camera-wrapper').style.display='none';$('hsd-camera-tools').style.display='none';$('fab-container').style.display='none';renderLive();}).catch(e=>alert(e.message));
+}
+window.kkResume=resume;
+showHistory=async function(){
+['tab-kiemhang-container','ticket-selection-section','scan-section','result-section','detail-section'].forEach(i=>$(i).style.display='none');$('history-section').style.display='block';msg('history-list','Đang tải Firebase…');
+try{const snap=await database.ref('receiving_v1/runs').once('value');const entries=Object.entries(snap.val()||{}).sort((a,b)=>String(b[1].startedAt).localeCompare(String(a[1].startedAt)));
+$('history-list').innerHTML='<button id="cloud-export-all">Xuất tất cả Excel</button>'+entries.map(([id,r])=>`<div class="history-item"><b>${esc((r.tickets||[]).join(', '))}</b><br>${fmt(r.startedAt)} · ${esc(r.status)} · ${mapEvents(r.items).length} thao tác<button onclick="kkResume('${id}')">MỞ PHIẾU</button><button onclick="kkExport('${id}')">XUẤT EXCEL</button></div>`).join('');$('cloud-export-all').onclick=()=>kkExport();
+}catch(e){msg('history-list','Không tải được lịch sử: '+e.message);}
+};
+window.kkExport=async function(id){
+try{const snap=await database.ref('receiving_v1/runs'+(id?'/'+id:'')).once('value');const all=id?{[id]:snap.val()}:snap.val()||{};const rows=[],events=[];for(const [rid,r] of Object.entries(all)){if(!r)continue;const inv=mapItems(r.items);Object.entries(inv).forEach(([c,v])=>rows.push([rid,c,v]));mapEvents(r.items).forEach(e=>events.push([rid,e]));}exportRows(rows,events,id||'KINGKONG_TatCaLichSu');}catch(e){alert('Xuất lỗi: '+e.message);}
+};
+// export current cloud data, not local storage
+exportToExcel=function(){if(scanMode==='kiem_hang'&&activeRun)window.kkExport(activeRun.id);else oldExport();};
+saveTicket=async function(){
+if(!runRef)return alert('Chưa mở phiếu');
+if(!confirm('Hoàn thành phiếu? Nhân viên khác sẽ thấy trạng thái này.'))return;
+try{await runRef.child('status').set('Hoàn thành');await runRef.child('finishedAt').set(serverISO());alert('Đã lưu lên Firebase');showHistory();}
+catch(e){alert('Lưu lỗi: '+e.message);}
+};
+// add account and server connectivity
+$('login-btn').onclick=async()=>{ $('login-btn').disabled=true;try{await firebase.auth().signInWithEmailAndPassword($('login-email').value.trim(),$('login-pass').value);$('login-pass').value='';}catch(e){msg('auth-msg','Đăng nhập thất bại: '+e.message);}finally{$('login-btn').disabled=false;}};
+$('logout-btn').onclick=async()=>{clearRun();await firebase.auth().signOut();location.reload();};
+$('staff-create').onclick=async()=>{const email=$('staff-email').value.trim(),password=$('staff-pass').value;if(!email||password.length<6)return msg('staff-msg','Nhập email và mật khẩu ít nhất 6 ký tự');$('staff-create').disabled=true;try{const token=await user.getIdToken();const res=await fetch('/api/create-staff',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({email,password})});const d=await res.json();if(!res.ok)throw Error(d.error||'Lỗi');msg('staff-msg','Đã tạo '+email);$('staff-pass').value='';}catch(e){msg('staff-msg','Không tạo được: '+e.message);}finally{$('staff-create').disabled=false;}};
+firebase.auth().onAuthStateChanged(async u=>{
+if(!u){user=null;clearRun();$('auth-gate').style.display='block';$('auth-bar').style.display='none';return;}
+try{
+const snap=await database.ref('receiving_v1/users/'+u.uid).once('value');const profile=snap.val();
+if(!profile||!['admin','staff'].includes(profile.role)){msg('auth-msg','Tài khoản chưa được cấp quyền. Liên hệ quản trị.');await firebase.auth().signOut();return;}
+user=u;role=profile.role;$('auth-user').textContent=(profile.name||u.email)+' ('+role+')';$('auth-gate').style.display='none';$('auth-bar').style.display='block';$('staff-panel').style.display=role==='admin'?'block':'none';
+database.ref('.info/serverTimeOffset').on('value',s=>{offset=s.val()||0;});
+database.ref('.info/connected').on('value',s=>{connected=s.val()===true;state(connected?'🟢 Đã kết nối Firebase':'🟠 Mất mạng / chờ đồng bộ');});
+initFolderSync();
+}catch(e){msg('auth-msg','Không xác minh được tài khoản: '+e.message);}
+});
+})();
+</script>
+
 </body>
 </html>
