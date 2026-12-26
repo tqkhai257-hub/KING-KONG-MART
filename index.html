@@ -970,7 +970,12 @@ kk('kk-qty').addEventListener('change',()=>setQuantity(null));kk('kk-filter').ad
 <div id="staff-panel"><h3>Quản lý nhân viên</h3>
 <input id="staff-email" type="email" placeholder="Email nhân viên">
 <input id="staff-pass" type="password" placeholder="Mật khẩu (ít nhất 6 ký tự)">
-<button id="staff-create">TẠO TÀI KHOẢN NHÂN VIÊN</button><p id="staff-msg"></p></div></div>
+<button id="staff-create">TẠO TÀI KHOẢN NHÂN VIÊN</button><p id="staff-msg"></p>
+<hr style="margin:16px 0;border:0;border-top:1px solid #ddd">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h3 style="margin:0">Danh sách tài khoản đã cấp quyền</h3><button id="staff-refresh" type="button" style="width:auto;margin:0;padding:8px 12px">LÀM MỚI</button></div>
+<p id="staff-list-msg" style="font-size:12px;color:#666">Đang tải danh sách…</p>
+<div id="staff-list" style="display:grid;gap:8px"></div>
+</div></div>
 <script>
 (()=>{
 'use strict';
@@ -1091,13 +1096,40 @@ catch(e){alert('Lưu lỗi: '+e.message);}
 // add account and server connectivity
 $('login-btn').onclick=async()=>{ $('login-btn').disabled=true;try{await firebase.auth().signInWithEmailAndPassword($('login-email').value.trim(),$('login-pass').value);$('login-pass').value='';}catch(e){msg('auth-msg','Đăng nhập thất bại: '+e.message);}finally{$('login-btn').disabled=false;}};
 $('logout-btn').onclick=async()=>{clearRun();await firebase.auth().signOut();location.reload();};
-$('staff-create').onclick=async()=>{const email=$('staff-email').value.trim(),password=$('staff-pass').value;if(!email||password.length<6)return msg('staff-msg','Nhập email và mật khẩu ít nhất 6 ký tự');$('staff-create').disabled=true;try{const token=await user.getIdToken();const res=await fetch('/api/create-staff',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({email,password})});const d=await res.json();if(!res.ok)throw Error(d.error||'Lỗi');msg('staff-msg','Đã tạo '+email);$('staff-pass').value='';}catch(e){msg('staff-msg','Không tạo được: '+e.message);}finally{$('staff-create').disabled=false;}};
+
+async function loadStaffAccounts(){
+ const list=$('staff-list'), status=$('staff-list-msg');
+ if(role!=='admin'){list.innerHTML='';status.textContent='Chỉ quản lý mới được xem danh sách.';return;}
+ status.textContent='Đang tải tài khoản đã cấp quyền…';list.innerHTML='';
+ try{
+  const snap=await database.ref('receiving_v1/users').once('value');
+  const users=snap.val()||{};
+  const rows=Object.entries(users).filter(([uid,p])=>p&&p.role==='staff');
+  rows.sort((a,b)=>String((a[1].email||a[1].name||'')).localeCompare(String((b[1].email||b[1].name||'')),'vi'));
+  if(!rows.length){status.textContent='Chưa tìm thấy tài khoản nhân viên nào được cấp quyền.';return;}
+  status.textContent='Tổng cộng '+rows.length+' tài khoản nhân viên đã được cấp quyền.';
+  list.innerHTML=rows.map(([uid,p])=>{
+   const email=String(p.email||'Email chưa lưu');
+   const name=String(p.name||'Nhân viên');
+   const created=p.createdAt?fmt(p.createdAt):'';
+   return `<div style="border:1px solid #ddd;border-radius:9px;padding:10px;background:#fff;overflow-wrap:anywhere">
+    <b>${esc(name)}</b><div style="font-size:13px;color:#444">${esc(email)}</div>
+    <div style="font-size:11px;color:#777;margin-top:4px">Quyền: Nhân viên · UID: ${esc(uid)}</div>
+    ${created?`<div style="font-size:11px;color:#777">Ngày cấp: ${esc(created)}</div>`:''}
+   </div>`;
+  }).join('');
+ }catch(e){
+  status.textContent='Không đọc được danh sách tài khoản: '+e.message+'. Kiểm tra Firebase Database Rules để đảm bảo admin có quyền đọc receiving_v1/users.';
+ }
+}
+$('staff-refresh').onclick=loadStaffAccounts;
+$('staff-create').onclick=async()=>{const email=$('staff-email').value.trim(),password=$('staff-pass').value;if(!email||password.length<6)return msg('staff-msg','Nhập email và mật khẩu ít nhất 6 ký tự');$('staff-create').disabled=true;try{const token=await user.getIdToken();const res=await fetch('/api/create-staff',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({email,password})});const d=await res.json();if(!res.ok)throw Error(d.error||'Lỗi');msg('staff-msg','Đã tạo '+email);$('staff-pass').value='';await loadStaffAccounts();}catch(e){msg('staff-msg','Không tạo được: '+e.message);}finally{$('staff-create').disabled=false;}};
 firebase.auth().onAuthStateChanged(async u=>{
 if(!u){user=null;clearRun();$('auth-gate').style.display='block';$('auth-bar').style.display='none';return;}
 try{
 const snap=await database.ref('receiving_v1/users/'+u.uid).once('value');const profile=snap.val();
 if(!profile||!['admin','staff'].includes(profile.role)){msg('auth-msg','Tài khoản chưa được cấp quyền. Liên hệ quản trị.');await firebase.auth().signOut();return;}
-user=u;role=profile.role;$('auth-user').textContent=(profile.name||u.email)+' ('+role+')';$('auth-gate').style.display='none';$('auth-bar').style.display='block';$('staff-panel').style.display=role==='admin'?'block':'none';
+user=u;role=profile.role;$('auth-user').textContent=(profile.name||u.email)+' ('+role+')';$('auth-gate').style.display='none';$('auth-bar').style.display='block';$('staff-panel').style.display=role==='admin'?'block':'none';if(role==='admin')await loadStaffAccounts();
 database.ref('.info/serverTimeOffset').on('value',s=>{offset=s.val()||0;});
 database.ref('.info/connected').on('value',s=>{connected=s.val()===true;state(connected?'🟢 Đã kết nối Firebase':'🟠 Mất mạng / chờ đồng bộ');});
 initFolderSync();
