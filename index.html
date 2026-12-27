@@ -142,7 +142,13 @@
                 <div id="received-box">NHẬN: <br><span id="cur-received">0</span></div>
             </div>
             <div style="font-size: 14px; margin-top: 5px; border-top: 1px dashed rgba(255,255,255,0.5); padding-top: 5px; color: #ffeb3b;"><span id="cur-name">Tên sản phẩm</span><small id="cur-last-user" style="display:block;font-size:11px;font-weight:500;color:#fff3cd;margin-top:3px;">Người quét gần nhất: --</small></div>
-        </div><label>Mã hàng (scan máy quét hoặc nhập Enter)</label><input id="kk-code" autocomplete="off" placeholder="Quét mã hàng"><button onclick="cameraToggle()">📷 Mở / tắt camera</button><h2>Danh sách sản phẩm</h2><div class="grid-2"><label>Thực nhận<input id="kk-qty" type="number" min="0" value="0"></label><div><button onclick="setQuantity(-1)">− 1</button><button onclick="setQuantity(1)">+ 1</button></div></div><button onclick="setQuantity(null)">Áp dụng số lượng nhập</button><p id="kk-feedback" role="status"></p><p id="kk-summary"></p><select id="kk-filter"><option value="all">Tất cả hàng</option><option value="diff">Chỉ chênh lệch</option></select><div style="overflow:auto"><table><thead><tr><th scope="col" class="kk-stt">STT</th><th scope="col">Tên hàng</th><th scope="col">Chuyển</th><th scope="col">Nhận</th><th scope="col">Chênh lệch</th><th></th></tr></thead><tbody id="kk-live"></tbody></table></div></div>
+        </div><label>Mã hàng (scan máy quét hoặc nhập Enter)</label><input id="kk-code" autocomplete="off" placeholder="Quét mã hàng"><button onclick="cameraToggle()">📷 Mở / tắt camera</button>
+                <div id="camera-wrapper">
+            <div id="toast-container"></div>
+            <div id="reader"></div>
+        </div>
+        
+<h2>Danh sách sản phẩm</h2><div class="grid-2"><label>Thực nhận<input id="kk-qty" type="number" min="0" value="0"></label><div><button onclick="setQuantity(-1)">− 1</button><button onclick="setQuantity(1)">+ 1</button></div></div><button onclick="setQuantity(null)">Áp dụng số lượng nhập</button>
         <div class="hsd-mini-box" id="hsd-camera-tools">
             <div class="grid-2">
                 <div><small>NSX:</small><input type="date" id="nsx-input" style="padding:5px;"></div>
@@ -156,11 +162,7 @@
         </div>
 
 
-                <div id="camera-wrapper">
-            <div id="toast-container"></div>
-            <div id="reader"></div>
-        </div>
-        
+<p id="kk-feedback" role="status"></p><p id="kk-summary"></p><select id="kk-filter"><option value="all">Tất cả hàng</option><option value="diff">Chỉ chênh lệch</option></select><div style="overflow:auto"><table><thead><tr><th scope="col" class="kk-stt">STT</th><th scope="col">Tên hàng</th><th scope="col">Chuyển</th><th scope="col">Nhận</th><th scope="col">Chênh lệch</th><th></th></tr></thead><tbody id="kk-live"></tbody></table></div></div>
         <div id="fab-container">
             <button id="edit-display-btn" class="fab-btn btn-purple" onclick="openEditDisplayModal()" style="display: none;" title="Sửa số lượng trưng bày">✏️</button>
             <button id="manual-qty-btn" class="fab-btn" style="background: #fd7e14;" onclick="addManualQty()" title="Nhập mã thủ công">+✍️</button>
@@ -178,7 +180,7 @@
         <button onclick="location.reload()" class="btn-secondary" style="margin-top:10px;">BỎ QUA / TRANG CHỦ</button>
     </div>
     <div id="history-section" class="card" style="display:none;">
-        <h2>Lịch sử phiếu</h2>
+        <h2>Lịch sử phiếu</h2><div class="card" style="margin:10px 0;padding:10px"><label for="kk-ticket-search">Tìm nhanh mã phiếu</label><input id="kk-ticket-search" placeholder="VD: LTRF149380" autocomplete="off"><button id="kk-ticket-find" type="button">🔍 TÌM NHANH</button><p id="kk-ticket-feedback" role="status"></p></div>
         <div id="history-list"></div>
         <button onclick="location.reload()" class="btn-secondary">QUAY LẠI</button>
     </div>
@@ -1221,6 +1223,10 @@ showHistory=async function(){
  }catch(e){msg('history-list','Không tải được danh sách phiếu: '+e.message);}
 };
 
+const searchInput=$('kk-ticket-search');
+function filterTicket(){const q=searchInput.value.trim().toLocaleUpperCase('vi');const cards=[...$('history-list').querySelectorAll('.history-item')];let n=0;cards.forEach(c=>{const codes=(c.querySelector('b')?.textContent||'').split(',').map(x=>x.trim().toLocaleUpperCase('vi'));const match=!q||codes.includes(q);c.style.display=match?'':'none';if(match)n++;});$('kk-ticket-feedback').textContent=q?(n?'Tìm thấy '+n+' phiếu.':'Không tìm thấy mã phiếu chính xác.'):'';}
+$('kk-ticket-find').addEventListener('click',filterTicket);searchInput.addEventListener('input',filterTicket);searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();filterTicket();}});
+const ticketObserver=new MutationObserver(records=>{if(records.some(r=>r.type==='childList'&&r.target===$('history-list')))filterTicket();});ticketObserver.observe($('history-list'),{childList:true});
 firebase.auth().onAuthStateChanged(async u=>{
 if(!u){user=null;clearRun();$('auth-gate').style.display='block';$('auth-bar').style.display='none';return;}
 try{
