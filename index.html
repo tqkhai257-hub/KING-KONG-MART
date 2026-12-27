@@ -83,10 +83,18 @@
 
     <div id="tab-kiemhang-container" class="tab-content">
         <div class="card" id="import-section">
-            <h2>1. Nhập mẫu hàng (Kiểm Phiếu)</h2>
-            <input type="file" id="excel-file" accept=".xlsx, .xls, .csv" />
-            <button onclick="processFile()">TIẾP TỤC CHỌN PHIẾU</button>
-            <button class="btn-warning" onclick="showHistory()" style="margin-top: 10px;">XEM LỊCH SỬ PHIẾU</button>
+            <h2>📦 Kho phiếu chuyển</h2>
+            <div id="admin-import-controls">
+                <p style="font-size:13px;color:#666;margin-top:0">Chỉ tài khoản quản lý tải phiếu Excel lên kho chung. Phiếu mới sẽ được chia sẻ cho tất cả nhân viên.</p>
+                <input type="file" id="excel-file" accept=".xlsx, .xls, .csv" />
+                <button onclick="processFile()">⬆️ TẢI PHIẾU LÊN KHO CHUNG</button>
+            </div>
+            <div id="staff-ticket-entry" style="display:none">
+                <p style="font-size:13px;color:#666">Chọn phiếu đã được quản lý tải lên. Không cần tải file Excel trên máy nhân viên.</p>
+                <button onclick="showHistory()">📋 XEM DANH SÁCH PHIẾU ĐƯỢC GIAO</button>
+            </div>
+            <button class="btn-warning" onclick="showHistory()" style="margin-top: 10px;">XEM / QUẢN LÝ DANH SÁCH PHIẾU</button>
+            <p id="ticket-upload-msg" style="font-size:13px;color:#555"></p>
         </div>
     </div>
 
@@ -1073,7 +1081,7 @@ try{const updated=await change(code,delta,absolute);inventory[code]=updated;sele
 catch(e){msg('kk-feedback','Không sửa được: '+e.message);}
 };
 function resume(id){
-bindRun(id);runRef.once('value').then(snap=>{if(!snap.exists())throw Error('Phiếu không tồn tại');syncRun(snap.val());scanMode='kiem_hang';['tab-kiemhang-container','history-section','result-section'].forEach(i=>$(i).style.display='none');$('scan-section').style.display='block';$('kk-panel').style.display='block';$('camera-wrapper').style.display='none';$('hsd-camera-tools').style.display='none';$('fab-container').style.display='none';renderLive();}).catch(e=>alert(e.message));
+bindRun(id);runRef.once('value').then(async snap=>{if(!snap.exists())throw Error('Phiếu không tồn tại');const d=snap.val();if(d.status!=='Hoàn thành'&&d.status!=='Đang kiểm'){await runRef.child('status').set('Đang kiểm');d.status='Đang kiểm';}syncRun(d);scanMode='kiem_hang';['tab-kiemhang-container','history-section','result-section'].forEach(i=>$(i).style.display='none');$('scan-section').style.display='block';$('kk-panel').style.display='block';$('camera-wrapper').style.display='none';$('hsd-camera-tools').style.display='none';$('fab-container').style.display='none';renderLive();}).catch(e=>alert(e.message));
 }
 window.kkResume=resume;
 showHistory=async function(){
@@ -1124,12 +1132,100 @@ async function loadStaffAccounts(){
 }
 $('staff-refresh').onclick=loadStaffAccounts;
 $('staff-create').onclick=async()=>{const email=$('staff-email').value.trim(),password=$('staff-pass').value;if(!email||password.length<6)return msg('staff-msg','Nhập email và mật khẩu ít nhất 6 ký tự');$('staff-create').disabled=true;try{const token=await user.getIdToken();const res=await fetch('/api/create-staff',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({email,password})});const d=await res.json();if(!res.ok)throw Error(d.error||'Lỗi');msg('staff-msg','Đã tạo '+email);$('staff-pass').value='';await loadStaffAccounts();}catch(e){msg('staff-msg','Không tạo được: '+e.message);}finally{$('staff-create').disabled=false;}};
+
+// ===== KHO PHIẾU CHUYỂN TẬP TRUNG: ADMIN UPLOAD, STAFF CHỌN PHIẾU =====
+function parseTicketWorkbook(file){
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onerror=()=>reject(new Error('Không đọc được file Excel'));
+  reader.onload=e=>{
+   try{
+    const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1});
+    let h=-1, ti=-1, ci=-1, ni=-1, ui=-1, qi=-1;
+    for(let r=0;r<Math.min(15,rows.length);r++){
+     const row=(rows[r]||[]).map(x=>String(x??'').trim().toLowerCase());
+     if(row.some(x=>x.includes('mã hàng')||x.includes('tên hàng')||x==='mã phiếu')){
+      h=r;
+      row.forEach((x,c)=>{
+       if(x==='mã' || x==='mã phiếu' || x==='mã đơn'||x==='po')ti=c;
+       else if(x==='mã hàng'||x==='mã sản phẩm'||x==='mã sku')ci=c;
+       else if(x==='tên hàng'||x==='tên sản phẩm'||x==='tên')ni=c;
+       else if(x==='đơn vị tính'||x==='đvt'||x==='dvt')ui=c;
+       else if(x==='số lượng chuyển'||x==='số lượng giao'||x==='sl chuyển'||x==='số lượng')qi=c;
+      });
+      break;
+     }
+    }
+    if(h<0||ti<0||ci<0||qi<0)throw new Error('Không nhận diện được cột Mã phiếu, Mã hàng hoặc Số lượng chuyển.');
+    const grouped={};
+    for(let r=h+1;r<rows.length;r++){
+     const row=rows[r]||[], ticket=String(row[ti]??'').trim(),code=String(row[ci]??'').trim();
+     if(!ticket||!code)continue;
+     const expected=Number(String(row[qi]??0).replace(',','.'))||0;
+     if(!grouped[ticket])grouped[ticket]={};
+     if(!grouped[ticket][code])grouped[ticket][code]={listOrder:Object.keys(grouped[ticket]).length+1,expected:0,scanned:0,logs:[],ticketId:ticket,name:String(row[ni]??'N/A').trim()||'N/A',unit:String(row[ui]??'').trim()};
+     grouped[ticket][code].expected+=expected;
+    }
+    if(!Object.keys(grouped).length)throw new Error('File không có phiếu hợp lệ.');
+    resolve(grouped);
+   }catch(err){reject(err);}
+  };
+  reader.readAsArrayBuffer(file);
+ });
+}
+processFile=async function(){
+ if(role!=='admin')return alert('Chỉ Admin mới được tải phiếu lên kho chung.');
+ if(!connected)return alert('Firebase chưa kết nối. Vui lòng thử lại khi có mạng.');
+ const file=$('excel-file').files[0];if(!file)return alert('Vui lòng chọn file Excel trước.');
+ const btn=$('admin-import-controls').querySelector('button');btn.disabled=true;
+ msg('ticket-upload-msg','Đang đọc và kiểm tra file…');
+ try{
+  const grouped=await parseTicketWorkbook(file), tickets=Object.keys(grouped);
+  let added=0,duplicates=0;
+  for(const ticket of tickets){
+   const id=keyFor([ticket]),ref=database.ref('receiving_v1/runs/'+id);
+   const items={};
+   for(const [code,v] of Object.entries(grouped[ticket]))items[codeKey(code)]={...v,code,scanned:0};
+   const existing=await ref.once('value');
+   if(existing.exists()){duplicates++;continue;}
+   const payload={tickets:[ticket],startedAt:serverISO(),createdBy:user.uid,createdByEmail:user.email||'',status:'Chưa kiểm',sourceFile:file.name,items};
+   const result=await ref.transaction(current=>current||payload,undefined,false);
+   if(result.committed)added++;else duplicates++;
+  }
+  msg('ticket-upload-msg',`Hoàn tất: thêm ${added} phiếu mới, bỏ qua ${duplicates} phiếu trùng. Tổng nhận diện ${tickets.length} phiếu.`);
+  $('excel-file').value='';
+  await showHistory();
+ }catch(e){msg('ticket-upload-msg','Không tải được phiếu: '+e.message);}
+ finally{btn.disabled=false;}
+};
+window.kkDeleteRun=async function(id,label){
+ if(role!=='admin')return alert('Chỉ Admin mới được xóa phiếu.');
+ if(!confirm(`Xóa phiếu ${label||id}? Thao tác này xóa cả số lượng kiểm và lịch sử quét của phiếu.`))return;
+ try{await database.ref('receiving_v1/runs/'+id).remove();if(runRef&&activeRun&&activeRun.id===id)clearRun();await showHistory();}
+ catch(e){alert('Không xóa được phiếu: '+e.message);}
+};
+showHistory=async function(){
+ ['tab-kiemhang-container','ticket-selection-section','scan-section','result-section','detail-section'].forEach(i=>$(i).style.display='none');
+ $('history-section').style.display='block';msg('history-list','Đang tải danh sách phiếu chung…');
+ try{
+  const snap=await database.ref('receiving_v1/runs').once('value');
+  const entries=Object.entries(snap.val()||{}).filter(([,r])=>r&&r.tickets&&r.tickets.length).sort((a,b)=>String(b[1].startedAt).localeCompare(String(a[1].startedAt)));
+  if(!entries.length){$('history-list').innerHTML='<p>Chưa có phiếu nào. Chờ Admin tải phiếu lên kho chung.</p>';return;}
+  $('history-list').innerHTML='<div style="font-size:13px;color:#666;margin-bottom:10px">Kho chung có '+entries.length+' phiếu.</div>'+entries.map(([id,r])=>{
+   const items=mapItems(r.items), vals=Object.values(items), total=vals.length, exact=vals.filter(v=>Number(v.scanned||0)===Number(v.expected||0)).length, shortage=vals.filter(v=>Number(v.scanned||0)<Number(v.expected||0)).length, excess=vals.filter(v=>Number(v.scanned||0)>Number(v.expected||0)).length;
+   const ticket=esc((r.tickets||[]).join(', '));
+   return `<div class="history-item" style="cursor:default"><b style="font-size:17px">${ticket}</b><br><small>${fmt(r.startedAt)} · ${esc(r.status||'Chưa kiểm')}</small><div style="font-size:13px;margin:8px 0;color:#444">${total} mã hàng · Đúng: ${exact} · Thiếu: ${shortage} · Thừa: ${excess}</div><button onclick="kkResume('${id}')">${r.status==='Hoàn thành'?'XEM KẾT QUẢ':'MỞ PHIẾU KIỂM'}</button><button class="btn-info" onclick="kkExport('${id}')" style="margin-top:6px">XUẤT EXCEL ĐỐI SOÁT</button>${role==='admin'?`<button class="btn-danger" onclick="kkDeleteRun('${id}','${ticket.replace(/'/g,"\\'")}')" style="margin-top:6px">XÓA PHIẾU</button>`:''}</div>`;
+  }).join('');
+ }catch(e){msg('history-list','Không tải được danh sách phiếu: '+e.message);}
+};
+
 firebase.auth().onAuthStateChanged(async u=>{
 if(!u){user=null;clearRun();$('auth-gate').style.display='block';$('auth-bar').style.display='none';return;}
 try{
 const snap=await database.ref('receiving_v1/users/'+u.uid).once('value');const profile=snap.val();
 if(!profile||!['admin','staff'].includes(profile.role)){msg('auth-msg','Tài khoản chưa được cấp quyền. Liên hệ quản trị.');await firebase.auth().signOut();return;}
-user=u;role=profile.role;$('auth-user').textContent=(profile.name||u.email)+' ('+role+')';$('auth-gate').style.display='none';$('auth-bar').style.display='block';$('staff-panel').style.display=role==='admin'?'block':'none';if(role==='admin')await loadStaffAccounts();
+user=u;role=profile.role;$('auth-user').textContent=(profile.name||u.email)+' ('+role+')';$('auth-gate').style.display='none';$('auth-bar').style.display='block';$('staff-panel').style.display=role==='admin'?'block':'none';$('admin-import-controls').style.display=role==='admin'?'block':'none';$('staff-ticket-entry').style.display=role==='staff'?'block':'none';if(role==='admin')await loadStaffAccounts();else $('import-section').querySelector('h2').textContent='📋 Phiếu chuyển được quản lý giao';
 database.ref('.info/serverTimeOffset').on('value',s=>{offset=s.val()||0;});
 database.ref('.info/connected').on('value',s=>{connected=s.val()===true;state(connected?'🟢 Đã kết nối Firebase':'🟠 Mất mạng / chờ đồng bộ');});
 initFolderSync();
