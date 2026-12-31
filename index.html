@@ -158,11 +158,20 @@
                 <button class="btn-info" onclick="calculateHSD()">TÍNH %</button>
                 <button onclick="takeScreenshotCamera()" class="btn-danger">📸 CHỤP LỖI</button>
             </div>
-            <button type="button" id="save-hsd-v2">LƯU HSD CHO MÃ ĐANG CHỌN</button><input type="number" min="0" id="date-days-v2" placeholder="Số ngày tùy chỉnh"><div id="hsd-result" style="margin-top:8px; text-align:center; font-weight:bold;"></div>
+            <button type="button" id="save-hsd-v2">LƯU HSD CHO MÃ ĐANG CHỌN</button>
+            <div style="margin-top:12px;padding:10px;border:1px solid #aaa;border-radius:8px;">
+              <b>📅 Tính ngày trước HSD</b>
+              <div class="grid-2" style="margin-top:8px;">
+                <label>Số lượng<input type="number" id="date-days-v2" min="0" step="1" inputmode="numeric" placeholder="Ví dụ: 35 hoặc 3"></label>
+                <label>Đơn vị<select id="date-unit-v2"><option value="day">Ngày</option><option value="month">Tháng</option></select></label>
+              </div>
+              <button type="button" id="date-calc-v2" class="btn-info">TÍNH NGÀY TRƯỚC HSD</button>
+              <div id="date-before-result-v2" role="status" style="margin-top:8px;text-align:center;font-weight:bold;"></div>
+            </div><div id="hsd-result" style="margin-top:8px; text-align:center; font-weight:bold;"></div>
         </div>
 
 
-<p id="kk-feedback" role="status"></p><p id="kk-summary"></p><select id="kk-filter"><option value="all">Tất cả hàng</option><option value="diff">Chỉ chênh lệch</option><option value="d15">15 ngày trước HSD</option><option value="d35">35 ngày trước HSD</option><option value="d45">45 ngày trước HSD</option><option value="m1">1 tháng trước HSD</option><option value="m3">3 tháng trước HSD</option><option value="m6">6 tháng trước HSD</option><option value="custom">Số ngày tùy chỉnh</option></select><div style="overflow:auto"><table><thead><tr><th scope="col" class="kk-stt">STT</th><th scope="col">Tên hàng</th><th scope="col">Chuyển</th><th scope="col">Nhận</th><th scope="col">Chênh lệch</th><th></th></tr></thead><tbody id="kk-live"></tbody></table></div></div>
+<p id="kk-feedback" role="status"></p><p id="kk-summary"></p><select id="kk-filter"><option value="all">Tất cả hàng</option><option value="diff">Chỉ chênh lệch</option></select><div style="overflow:auto"><table><thead><tr><th scope="col" class="kk-stt">STT</th><th scope="col">Tên hàng</th><th scope="col">Chuyển</th><th scope="col">Nhận</th><th scope="col">Chênh lệch</th><th></th></tr></thead><tbody id="kk-live"></tbody></table></div></div>
         <div id="fab-container">
             <button id="edit-display-btn" class="fab-btn btn-purple" onclick="openEditDisplayModal()" style="display: none;" title="Sửa số lượng trưng bày">✏️</button>
             <button id="manual-qty-btn" class="fab-btn" style="background: #fd7e14;" onclick="addManualQty()" title="Nhập mã thủ công">+✍️</button>
@@ -1245,21 +1254,30 @@ initFolderSync();
 
 
 <script>
-function dateMatch(v,f){
- if(!v.hsd)return false;
- const t=new Date();t.setHours(0,0,0,0);
- const d=new Date(v.hsd+'T00:00:00');if(isNaN(d))return false;
- const x=new Date(d);
- if(f[0]==='m'){const n=+f.slice(1),day=x.getDate();x.setDate(1);x.setMonth(x.getMonth()-n);const last=new Date(x.getFullYear(),x.getMonth()+1,0).getDate();x.setDate(Math.min(day,last));}
- else {const n=f==='custom'?Number(document.getElementById('date-days-v2').value):+f.slice(1);if(!Number.isFinite(n))return false;x.setDate(x.getDate()-n);}
- return t>=x;
-}
-document.addEventListener('DOMContentLoaded',()=>{
- const f=document.getElementById('kk-filter'), days=document.getElementById('date-days-v2');
- days.addEventListener('input',()=>{f.value='custom'; if(typeof renderLive==='function')renderLive();});
- const btn=document.getElementById('save-hsd-v2');
-
-});
+(function(){
+ const hsd=document.getElementById('hsd-input'), amount=document.getElementById('date-days-v2'), unit=document.getElementById('date-unit-v2'), output=document.getElementById('date-before-result-v2');
+ function format(d){return String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();}
+ function calculate(){
+  output.textContent='';
+  if(!hsd.value){output.textContent='Vui lòng nhập HSD.';return;}
+  const raw=amount.value, n=Number(raw);
+  if(raw==='' || !Number.isSafeInteger(n) || n<0){output.textContent='Vui lòng nhập số nguyên từ 0 trở lên.';return;}
+  const d=new Date(hsd.value+'T12:00:00');
+  if(Number.isNaN(d.getTime())){output.textContent='HSD không hợp lệ.';return;}
+  const x=new Date(d);
+  if(unit.value==='month'){
+   const day=x.getDate(), target=x.getFullYear()*12+x.getMonth()-n;
+   if(target<0){output.textContent='Số tháng quá lớn.';return;}
+   const year=Math.floor(target/12), month=target%12;
+   x.setDate(1);x.setFullYear(year,month,1);
+   const last=new Date(year,month+1,0,12).getDate();x.setDate(Math.min(day,last));
+  }else{x.setDate(x.getDate()-n);}
+  if(Number.isNaN(x.getTime())||x.getFullYear()<1){output.textContent='Số lượng quá lớn.';return;}
+  output.textContent=n+' '+(unit.value==='month'?'tháng':'ngày')+' trước HSD là: '+format(x);
+ }
+ document.getElementById('date-calc-v2').addEventListener('click',calculate);
+ [hsd,amount,unit].forEach(el=>el.addEventListener('input',()=>{output.textContent='';}));
+})();
 </script>
 
 </body>
